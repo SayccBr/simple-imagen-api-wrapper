@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerador de Imagem - Editável</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: #f8fafc; }
+        .loading-spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-left-color: #38bdf8;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="max-w-3xl w-full bg-slate-800 rounded-xl shadow-2xl overflow-hidden border border-slate-700">
+        <div class="p-6 border-b border-slate-700 bg-slate-900/50 flex justify-between items-center">
+            <h1 class="text-xl font-semibold text-sky-400">
+                <i class="fa-solid fa-image mr-2"></i> Gerador de Imagem
+            </h1>
+            <span class="text-xs font-mono text-slate-500">imagen-4.0</span>
+        </div>
+
+        <div class="p-8 flex flex-col items-center justify-center min-h-[400px] relative bg-slate-900/30" id="image-container">
+            <!-- Loading State -->
+            <div id="loading" class="flex flex-col items-center">
+                <div class="loading-spinner mb-4"></div>
+                <p class="text-slate-400 animate-pulse">Criando sua imagem...</p>
+                <p class="text-xs text-slate-600 mt-2">Isso pode levar alguns segundos</p>
+            </div>
+
+            <!-- Image Result -->
+            <img id="generated-image" class="hidden w-full max-h-[600px] object-contain rounded-lg shadow-lg hover:scale-[1.01] transition-transform duration-300" alt="Imagem gerada" />
+            
+            <!-- Error State -->
+            <div id="error-msg" class="hidden text-center text-red-400">
+                <i class="fa-solid fa-circle-exclamation text-3xl mb-2"></i>
+                <p>Ocorreu um erro ao gerar a imagem.</p>
+                <p class="text-sm text-slate-500 mt-2">Tente simplificar o prompt ou remover nomes de celebridades.</p>
+            </div>
+        </div>
+
+        <!-- Área de Edição do Prompt -->
+        <div class="p-4 bg-slate-900 border-t border-slate-700">
+            <label class="block text-xs text-slate-400 uppercase font-bold tracking-wider mb-2">
+                <i class="fa-solid fa-terminal mr-1"></i> Seu Prompt
+            </label>
+            <div class="flex gap-2">
+                <textarea id="prompt-input" rows="2" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition resize-none placeholder-slate-500" placeholder="Descreva a imagem que você quer gerar...">A photorealistic medium shot of a woman with long blonde hair and curtain bangs, standing on a sunny beach with the ocean in the background. She is wearing a stylish bikini and has a visible tattoo written 'test' in elegant script font on her stomach. High quality, 8k, cinematic lighting.</textarea>
+                <button onclick="generateImage()" class="bg-sky-600 hover:bg-sky-500 text-white px-6 py-2 rounded-lg text-sm font-semibold transition flex flex-col items-center justify-center gap-1 shadow-lg hover:shadow-sky-500/20 w-32">
+                    <i class="fa-solid fa-wand-magic-sparkles text-lg"></i>
+                    <span>Gerar</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const apiKey = ""; // Injected by environment
+
+        async function generateImage() {
+            const promptInput = document.getElementById('prompt-input');
+            const promptText = promptInput.value.trim();
+
+            if (!promptText) {
+                alert("Por favor, digite uma descrição para a imagem.");
+                return;
+            }
+
+            const loading = document.getElementById('loading');
+            const img = document.getElementById('generated-image');
+            const errorMsg = document.getElementById('error-msg');
+
+            // Reset UI states
+            loading.classList.remove('hidden');
+            img.classList.add('hidden');
+            errorMsg.classList.add('hidden');
+
+            try {
+                // Retry logic with exponential backoff
+                const maxRetries = 3;
+                let attempt = 0;
+                let result = null;
+
+                while (attempt < maxRetries) {
+                    try {
+                        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                                instances: [{ prompt: promptText }],
+                                parameters: { sampleCount: 1 }
+                            })
+                        });
+
+                        if (!response.ok) throw new Error(`API Error: ${response.status}`);
+                        
+                        result = await response.json();
+                        break; // Success
+                    } catch (e) {
+                        attempt++;
+                        if (attempt === maxRetries) throw e;
+                        await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
+                    }
+                }
+
+                if (result && result.predictions && result.predictions[0]) {
+                    const base64Image = result.predictions[0].bytesBase64Encoded;
+                    img.src = `data:image/png;base64,${base64Image}`;
+                    
+                    img.onload = () => {
+                        loading.classList.add('hidden');
+                        img.classList.remove('hidden');
+                    };
+                } else {
+                    throw new Error("No image data in response");
+                }
+
+            } catch (error) {
+                console.error("Generation failed:", error);
+                loading.classList.add('hidden');
+                errorMsg.classList.remove('hidden');
+            }
+        }
+
+        // Start generation on load with the default prompt
+        window.onload = generateImage;
+    </script>
+</body>
+</html>
